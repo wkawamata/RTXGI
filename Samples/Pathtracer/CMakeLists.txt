@@ -59,6 +59,13 @@ if(DONUT_WITH_VULKAN)
 endif()
 set (SHADERMAKE_GENERAL_ARGS_DXIL "--shaderModel 6_6 --platform DXIL --WX --PDB ${SHADER_INCLUDE_ARGS} ${RTXGI_SER_SHADERMAKE_DEFINE_DXIL}")
 
+if(RTXGI_RAY_COUNT_CAPTURE)
+    string(APPEND SHADERMAKE_GENERAL_ARGS_DXIL " -D RTXGI_RAY_COUNT_CAPTURE=1")
+    if(DONUT_WITH_VULKAN)
+        string(APPEND SHADERMAKE_GENERAL_ARGS_SPIRV " -D RTXGI_RAY_COUNT_CAPTURE=1")
+    endif()
+endif()
+
 donut_compile_shaders(
         TARGET ${project}_shaders
         CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/Shaders.cfg
@@ -71,6 +78,9 @@ donut_compile_shaders(
 )
 
 add_executable(${project} WIN32 ${sources} ${nrd_sources})
+if(RTXGI_RAY_COUNT_CAPTURE)
+    target_compile_definitions(${project} PRIVATE RTXGI_RAY_COUNT_CAPTURE=1)
+endif()
 # Tells the sample which SER shader permutations exist; whether the device can run them is decided at runtime.
 target_compile_definitions(${project} PRIVATE
     RTXGI_HAS_SER_SHADERS_DXIL=$<BOOL:${RTXGI_SER_SHADERS_DXIL}>

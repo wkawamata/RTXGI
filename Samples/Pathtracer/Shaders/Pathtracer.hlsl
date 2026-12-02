@@ -150,6 +150,31 @@ bool EvaluateShadowHit(uint instanceID, uint primitiveIndex, uint geometryIndex,
     }
 }
 
+#if RTXGI_RAY_COUNT_CAPTURE
+// Private per-ray-generation invocation. Six bits count shadow rays for each depth.
+static uint g_captureDepth;
+static uint g_capturePathMask;
+static uint2 g_captureShadowCounts;
+static bool g_captureOverflow;
+
+void CountCaptureShadowRay()
+{
+    if (g_captureDepth >= 8)
+    {
+        g_captureOverflow = true;
+        return;
+    }
+
+    const uint lane = g_captureDepth / 4;
+    const uint shift = (g_captureDepth % 4) * 6;
+    const uint count = (g_captureShadowCounts[lane] >> shift) & 63u;
+    if (count == 63u)
+        g_captureOverflow = true;
+    else
+        g_captureShadowCounts[lane] += 1u << shift;
+}
+#endif
+
 // Casts a shadow ray and returns the light visibility: 1 when unoccluded, 0 when fully occluded, tinted by transmissive occluders.
 // Opaque geometry is flagged as such in the acceleration structure, so only non-opaque candidates reach EvaluateShadowHit.
 float3 CastShadowRay(float3 hitPosition, float3 surfaceNormal, float3 directionToLight, float tracingDistance)
@@ -164,6 +189,9 @@ float3 CastShadowRay(float3 hitPosition, float3 surfaceNormal, float3 directionT
     ray.TMin = 0.0f;
     ray.TMax = tracingDistance;
 
+#if RTXGI_RAY_COUNT_CAPTURE
+    CountCaptureShadowRay();
+#endif
 #if SHADOW_RAY_USE_RAY_QUERY
     // Inline traversal: the template flag commits the first opaque candidate and ends the search, while non-opaque
     // candidates that do not occlude are left uncommitted (the equivalent of IgnoreHit) and traversal continues.
@@ -553,6 +581,13 @@ void PathTraceRays()
         {
             uint rayFlags = RAY_FLAG_NONE;
             RayPayload payload;
+#if RTXGI_RAY_COUNT_CAPTURE
+            g_captureDepth = uint(bounce);
+            if (g_captureDepth < 8)
+                g_capturePathMask |= 1u << g_captureDepth;
+            else
+                g_captureOverflow = true;
+#endif
             TracePathRay(ray, rayFlags, payload);
 
 #if SHARC_UPDATE
@@ -982,5 +1017,17 @@ void PathTraceRays()
 [shader("raygeneration")]
 void RayGen()
 {
+#if RTXGI_RAY_COUNT_CAPTURE
+    g_captureDepth = 0;
+    g_capturePathMask = 0;
+    g_captureShadowCounts = 0;
+    g_captureOverflow = false;
+#endif
     PathTraceRays();
+#if RTXGI_RAY_COUNT_CAPTURE
+    // RGBA32_FLOAT exactly represents all packed integers up to 24 bits.
+    u_Output[DispatchRaysIndex().xy] = float4(
+        float(g_capturePathMask), float(g_captureShadowCounts.x),
+        float(g_captureShadowCounts.y), g_captureOverflow ? 1.0f : 0.0f);
+#endif
 }

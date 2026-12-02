@@ -24,6 +24,13 @@
 
 #include <random>
 
+#if RTXGI_RAY_COUNT_CAPTURE
+#include <GLFW/glfw3.h>
+#include <array>
+#include <fstream>
+#include <stdexcept>
+#endif
+
 #include "Pathtracer.h"
 #include "Application/ScopedMarker.h"
 
@@ -80,6 +87,60 @@ extern const char* g_WindowTitle; //  Defined in Main.cpp
 
 namespace
 {
+#if RTXGI_RAY_COUNT_CAPTURE
+void WriteRayCounts(nvrhi::IDevice* device, nvrhi::IStagingTexture* staging,
+    const nvrhi::TextureDesc& desc, const std::filesystem::path& path, uint32_t frame)
+{
+    size_t rowPitch = 0;
+    const auto* pixels = static_cast<const uint8_t*>(
+        device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch));
+    if (!pixels)
+        throw std::runtime_error("Could not map ray-count staging texture");
+
+    std::array<uint64_t, 8> pathCounts = {};
+    std::array<uint64_t, 8> shadowCounts = {};
+    bool invalid = false;
+    for (uint32_t y = 0; y < desc.height; ++y)
+    {
+        const auto* row = reinterpret_cast<const float*>(pixels + y * rowPitch);
+        for (uint32_t x = 0; x < desc.width; ++x)
+        {
+            const float* pixel = row + x * 4;
+            if (!(pixel[0] >= 1 && pixel[0] <= 255 && pixel[1] >= 0 && pixel[1] <= 16777215 &&
+                  pixel[2] >= 0 && pixel[2] <= 16777215 && pixel[3] == 0))
+            {
+                invalid = true;
+                continue;
+            }
+            const uint32_t pathMask = uint32_t(pixel[0]);
+            const uint32_t packed[2] = { uint32_t(pixel[1]), uint32_t(pixel[2]) };
+            invalid |= (pathMask & 1u) == 0 || float(pathMask) != pixel[0] ||
+                float(packed[0]) != pixel[1] || float(packed[1]) != pixel[2];
+            for (uint32_t depth = 0; depth < pathCounts.size(); ++depth)
+            {
+                pathCounts[depth] += (pathMask >> depth) & 1u;
+                shadowCounts[depth] += (packed[depth / 4] >> ((depth % 4) * 6)) & 63u;
+            }
+        }
+    }
+    device->unmapStagingTexture(staging);
+    if (invalid)
+        throw std::runtime_error("Invalid or overflowed ray counts");
+
+    std::ofstream output(path);
+    output << "frame,width,height,depth,primary,continuation,shadow\n";
+    for (uint32_t depth = 0; depth < pathCounts.size(); ++depth)
+    {
+        output << frame << ',' << desc.width << ',' << desc.height << ',' << depth << ','
+               << (depth == 0 ? pathCounts[depth] : 0) << ',' << (depth > 0 ? pathCounts[depth] : 0)
+               << ',' << shadowCounts[depth] << '\n';
+    }
+    output.close();
+    if (!output)
+        throw std::runtime_error("Could not write ray-count CSV");
+}
+#endif
+
 uint32_t DivideRoundUp(uint32_t x, uint32_t divisor)
 {
     return (x + divisor - 1) / divisor;
@@ -1224,8 +1285,40 @@ void Pathtracer::Render(nvrhi::IFramebuffer* framebuffer)
         m_commandList->draw(args);
     }
 
+#if RTXGI_RAY_COUNT_CAPTURE
+    wchar_t rayCountPath[4096] = {};
+    size_t pathSize = 0;
+    if (_wgetenv_s(&pathSize, rayCountPath, std::size(rayCountPath), L"RTXGI_RAY_COUNT_OUTPUT") != 0)
+        throw std::runtime_error("Invalid RTXGI_RAY_COUNT_OUTPUT path");
+
+    static bool rayCountsCaptured = false;
+    nvrhi::StagingTextureHandle countStaging;
+    const nvrhi::TextureDesc countDesc = m_renderTargets->outPathTracer->getDesc();
+    if (!rayCountsCaptured && pathSize > 1 && frameIndex >= 90)
+    {
+        if (!runReferencePathTracer || enableDlss || m_ui.denoiserType != DenoiserType::None ||
+            m_ui.ptDebugOutput != PTDebugOutputType::None || m_ui.samplesPerPixel != 1 ||
+            m_ui.bouncesMax != 8 || countDesc.format != nvrhi::Format::RGBA32_FLOAT)
+            throw std::runtime_error("Ray-count capture requires the 1 spp, 8-bounce unfiltered reference path");
+
+        countStaging = device->createStagingTexture(countDesc, nvrhi::CpuAccessMode::Read);
+        if (!countStaging)
+            throw std::runtime_error("Could not allocate ray-count staging texture");
+        m_commandList->copyTexture(countStaging, nvrhi::TextureSlice(),
+            m_renderTargets->outPathTracer, nvrhi::TextureSlice());
+    }
+#endif
     m_commandList->close();
     device->executeCommandList(m_commandList);
+
+#if RTXGI_RAY_COUNT_CAPTURE
+    if (countStaging)
+    {
+        WriteRayCounts(device, countStaging, countDesc, rayCountPath, frameIndex);
+        rayCountsCaptured = true;
+        glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
+    }
+#endif
 
     m_resetAccumulation = false;
 
