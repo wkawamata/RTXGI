@@ -22,7 +22,11 @@ struct GlobalConstants
     // Keep the scalar count above nrdHitDistanceParams a multiple of four: HLSL aligns float4 to 16 bytes, C++ does not.
     int frameIndex;
     float throughputThreshold;
+#if RTXGI_RAY_COUNT_CAPTURE
+    int rayCountDepth;
+#else
     float padding0;
+#endif
     float padding1;
 
     int enableEmissives;

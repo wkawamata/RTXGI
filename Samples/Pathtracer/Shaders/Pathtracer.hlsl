@@ -60,6 +60,11 @@ struct [raypayload] RayPayload
     uint geometryIndex      : read(caller) : write(closesthit);
     float2 barycentrics     : read(caller) : write(closesthit);
 
+#if RTXGI_RAY_COUNT_CAPTURE
+    uint captureCandidates : read(caller, anyhit) : write(caller, anyhit);
+    uint captureAlpha      : read(caller, anyhit) : write(caller, anyhit);
+#endif
+
     bool Hit() { return hitDistance > 0.0f; }
     bool IsFrontFacing() { return asuint(hitDistance) & 0x1; }
 };
@@ -131,6 +136,17 @@ RayDesc GeneratePinholeCameraRay(float2 normalizedDeviceCoordinate, float4x4 vie
 
 // Evaluates a non-opaque shadow-ray candidate: alpha-tested materials occlude when they pass the cutoff, other
 // materials tint the visibility by their transmission. Returns true when the light is occluded and traversal can stop.
+#if RTXGI_RAY_COUNT_CAPTURE
+static uint g_captureDepth;
+static uint4 g_capturePath;
+static uint4 g_captureShadow;
+
+bool CaptureCurrentDepth()
+{
+    return int(g_captureDepth) == g_Global.rayCountDepth;
+}
+#endif
+
 // Shared by the inline RayQuery traversal and the AnyHitShadow fallback so both paths shade identically.
 bool EvaluateShadowHit(uint instanceID, uint primitiveIndex, uint geometryIndex, float2 barycentrics, inout float3 visibility)
 {
@@ -141,6 +157,10 @@ bool EvaluateShadowHit(uint instanceID, uint primitiveIndex, uint geometryIndex,
     {
         case MaterialDomain_AlphaTested:
         case MaterialDomain_TransmissiveAlphaTested:
+#if RTXGI_RAY_COUNT_CAPTURE && SHADOW_RAY_USE_RAY_QUERY
+            if (CaptureCurrentDepth())
+                ++g_captureShadow.w;
+#endif
             return material.opacity >= geometry.material.alphaCutoff;
 
         default:
@@ -149,31 +169,6 @@ bool EvaluateShadowHit(uint instanceID, uint primitiveIndex, uint geometryIndex,
             return dot(visibility, 0.333f) <= 0.001f;
     }
 }
-
-#if RTXGI_RAY_COUNT_CAPTURE
-// Private per-ray-generation invocation. Six bits count shadow rays for each depth.
-static uint g_captureDepth;
-static uint g_capturePathMask;
-static uint2 g_captureShadowCounts;
-static bool g_captureOverflow;
-
-void CountCaptureShadowRay()
-{
-    if (g_captureDepth >= 8)
-    {
-        g_captureOverflow = true;
-        return;
-    }
-
-    const uint lane = g_captureDepth / 4;
-    const uint shift = (g_captureDepth % 4) * 6;
-    const uint count = (g_captureShadowCounts[lane] >> shift) & 63u;
-    if (count == 63u)
-        g_captureOverflow = true;
-    else
-        g_captureShadowCounts[lane] += 1u << shift;
-}
-#endif
 
 // Casts a shadow ray and returns the light visibility: 1 when unoccluded, 0 when fully occluded, tinted by transmissive occluders.
 // Opaque geometry is flagged as such in the acceleration structure, so only non-opaque candidates reach EvaluateShadowHit.
@@ -190,7 +185,8 @@ float3 CastShadowRay(float3 hitPosition, float3 surfaceNormal, float3 directionT
     ray.TMax = tracingDistance;
 
 #if RTXGI_RAY_COUNT_CAPTURE
-    CountCaptureShadowRay();
+    if (CaptureCurrentDepth())
+        ++g_captureShadow.x;
 #endif
 #if SHADOW_RAY_USE_RAY_QUERY
     // Inline traversal: the template flag commits the first opaque candidate and ends the search, while non-opaque
@@ -202,14 +198,28 @@ float3 CastShadowRay(float3 hitPosition, float3 surfaceNormal, float3 directionT
 
     while (query.Proceed())
     {
-        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            EvaluateShadowHit(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleBarycentrics(), visibility))
+        if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE)
+            continue;
+#if RTXGI_RAY_COUNT_CAPTURE
+        if (CaptureCurrentDepth())
+            ++g_captureShadow.z;
+#endif
+        if (EvaluateShadowHit(query.CandidateInstanceID(), query.CandidatePrimitiveIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleBarycentrics(), visibility))
         {
+#if RTXGI_RAY_COUNT_CAPTURE
+            if (CaptureCurrentDepth())
+                ++g_captureShadow.y;
+#endif
             return float3(0.0f, 0.0f, 0.0f);
         }
     }
 
-    return query.CommittedStatus() == COMMITTED_NOTHING ? visibility : float3(0.0f, 0.0f, 0.0f);
+    const bool blocked = query.CommittedStatus() != COMMITTED_NOTHING;
+#if RTXGI_RAY_COUNT_CAPTURE
+    if (CaptureCurrentDepth() && blocked)
+        ++g_captureShadow.y;
+#endif
+    return blocked ? float3(0.0f, 0.0f, 0.0f) : visibility;
 #else // !SHADOW_RAY_USE_RAY_QUERY
     // Dedicated hit group with simpler shaders for shadow rays
     ShadowRayPayload payload;
@@ -370,6 +380,9 @@ void ClosestHit(inout RayPayload payload : SV_RayPayload, in Attributes attrib :
 [shader("anyhit")]
 void AnyHit(inout RayPayload payload : SV_RayPayload, in Attributes attrib : SV_IntersectionAttributes)
 {
+#if RTXGI_RAY_COUNT_CAPTURE
+    ++payload.captureCandidates;
+#endif
     GeometrySample geometry = GetGeometryFromHit(InstanceID(), PrimitiveIndex(), GeometryIndex(), attrib.uv, GeomAttr_TexCoord, t_InstanceData, t_GeometryData, t_MaterialConstants, t_BindlessBuffers);
     MaterialSample material = SampleGeometryMaterial(geometry, 0, 0, 0, MatAttr_All, s_MaterialSampler, t_BindlessTextures);
 
@@ -378,6 +391,9 @@ void AnyHit(inout RayPayload payload : SV_RayPayload, in Attributes attrib : SV_
         case MaterialDomain_AlphaTested:
         case MaterialDomain_TransmissiveAlphaTested:
         {
+#if RTXGI_RAY_COUNT_CAPTURE
+            ++payload.captureAlpha;
+#endif
             if (material.opacity < geometry.material.alphaCutoff)
                 IgnoreHit();
 
@@ -394,6 +410,10 @@ void AnyHit(inout RayPayload payload : SV_RayPayload, in Attributes attrib : SV_
 // hit (shader and geometry) before the closest-hit/miss shaders run, which improves coherence of the shading work.
 void TracePathRay(RayDesc ray, uint rayFlags, inout RayPayload payload)
 {
+#if RTXGI_RAY_COUNT_CAPTURE
+    payload.captureCandidates = 0;
+    payload.captureAlpha = 0;
+#endif
 #if ENABLE_SER && TARGET_D3D12
     dx::HitObject hit = dx::HitObject::TraceRay(SceneBVH, rayFlags, 0xFF, 0, 0, 0, ray, payload);
     dx::MaybeReorderThread(hit);
@@ -583,12 +603,12 @@ void PathTraceRays()
             RayPayload payload;
 #if RTXGI_RAY_COUNT_CAPTURE
             g_captureDepth = uint(bounce);
-            if (g_captureDepth < 8)
-                g_capturePathMask |= 1u << g_captureDepth;
-            else
-                g_captureOverflow = true;
 #endif
             TracePathRay(ray, rayFlags, payload);
+#if RTXGI_RAY_COUNT_CAPTURE
+            if (CaptureCurrentDepth())
+                g_capturePath += uint4(1, payload.Hit() ? 1 : 0, payload.captureCandidates, payload.captureAlpha);
+#endif
 
 #if SHARC_UPDATE
             // SHaRC handles radiance propagation per segment; no path throughput needed.
@@ -1019,15 +1039,18 @@ void RayGen()
 {
 #if RTXGI_RAY_COUNT_CAPTURE
     g_captureDepth = 0;
-    g_capturePathMask = 0;
-    g_captureShadowCounts = 0;
-    g_captureOverflow = false;
+    g_capturePath = 0;
+    g_captureShadow = 0;
 #endif
     PathTraceRays();
 #if RTXGI_RAY_COUNT_CAPTURE
-    // RGBA32_FLOAT exactly represents all packed integers up to 24 bits.
-    u_Output[DispatchRaysIndex().xy] = float4(
-        float(g_capturePathMask), float(g_captureShadowCounts.x),
-        float(g_captureShadowCounts.y), g_captureOverflow ? 1.0f : 0.0f);
+    if (g_Global.rayCountDepth >= 0)
+    {
+        // Each channel holds two 12-bit counters in an exact RGBA32_FLOAT integer.
+        const uint4 high = uint4(g_capturePath.y, g_capturePath.w, g_captureShadow.y, g_captureShadow.w);
+        const uint4 low = uint4(g_capturePath.x, g_capturePath.z, g_captureShadow.x, g_captureShadow.z);
+        u_Output[DispatchRaysIndex().xy] =
+            any(high > 4095u) || any(low > 4095u) ? -1.0f : float4((high << 12) | low);
+    }
 #endif
 }

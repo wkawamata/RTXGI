@@ -189,6 +189,9 @@ bool Pipelines::CreatePermutation(
     };
 
     pipelineDesc.maxPayloadSize = sizeof(float) * 6;
+#if RTXGI_RAY_COUNT_CAPTURE
+    pipelineDesc.maxPayloadSize += sizeof(uint32_t) * 2;
+#endif
 
 #if ENABLE_NRC
     if (macroDefined("NRC_"))

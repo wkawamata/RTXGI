@@ -27,6 +27,7 @@
 #if RTXGI_RAY_COUNT_CAPTURE
 #include <GLFW/glfw3.h>
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #endif
@@ -88,6 +89,20 @@ extern const char* g_WindowTitle; //  Defined in Main.cpp
 namespace
 {
 #if RTXGI_RAY_COUNT_CAPTURE
+int RayCountDepth()
+{
+    static const int depth = []
+    {
+        wchar_t value[2] = {};
+        size_t length = 0;
+        if (_wgetenv_s(&length, value, std::size(value), L"RTXGI_RAY_COUNT_DEPTH") != 0 ||
+            (length != 0 && (length != 2 || value[0] < L'0' || value[0] > L'7')))
+            throw std::runtime_error("RTXGI_RAY_COUNT_DEPTH must be a digit between 0 and 7");
+        return length == 0 ? -1 : int(value[0] - L'0');
+    }();
+    return depth;
+}
+
 void WriteRayCounts(nvrhi::IDevice* device, nvrhi::IStagingTexture* staging,
     const nvrhi::TextureDesc& desc, const std::filesystem::path& path, uint32_t frame)
 {
@@ -97,29 +112,25 @@ void WriteRayCounts(nvrhi::IDevice* device, nvrhi::IStagingTexture* staging,
     if (!pixels)
         throw std::runtime_error("Could not map ray-count staging texture");
 
-    std::array<uint64_t, 8> pathCounts = {};
-    std::array<uint64_t, 8> shadowCounts = {};
+    std::array<uint64_t, 8> totals = {};
     bool invalid = false;
     for (uint32_t y = 0; y < desc.height; ++y)
     {
         const auto* row = reinterpret_cast<const float*>(pixels + y * rowPitch);
         for (uint32_t x = 0; x < desc.width; ++x)
         {
-            const float* pixel = row + x * 4;
-            if (!(pixel[0] >= 1 && pixel[0] <= 255 && pixel[1] >= 0 && pixel[1] <= 16777215 &&
-                  pixel[2] >= 0 && pixel[2] <= 16777215 && pixel[3] == 0))
+            for (size_t channel = 0; channel < 4; ++channel)
             {
-                invalid = true;
-                continue;
-            }
-            const uint32_t pathMask = uint32_t(pixel[0]);
-            const uint32_t packed[2] = { uint32_t(pixel[1]), uint32_t(pixel[2]) };
-            invalid |= (pathMask & 1u) == 0 || float(pathMask) != pixel[0] ||
-                float(packed[0]) != pixel[1] || float(packed[1]) != pixel[2];
-            for (uint32_t depth = 0; depth < pathCounts.size(); ++depth)
-            {
-                pathCounts[depth] += (pathMask >> depth) & 1u;
-                shadowCounts[depth] += (packed[depth / 4] >> ((depth % 4) * 6)) & 63u;
+                const float value = row[x * 4 + channel];
+                if (!(value >= 0 && value <= 16777215))
+                {
+                    invalid = true;
+                    continue;
+                }
+                const uint32_t packed = uint32_t(value);
+                invalid |= float(packed) != value;
+                totals[channel * 2] += packed & 4095u;
+                totals[channel * 2 + 1] += packed >> 12;
             }
         }
     }
@@ -128,13 +139,11 @@ void WriteRayCounts(nvrhi::IDevice* device, nvrhi::IStagingTexture* staging,
         throw std::runtime_error("Invalid or overflowed ray counts");
 
     std::ofstream output(path);
-    output << "frame,width,height,depth,primary,continuation,shadow\n";
-    for (uint32_t depth = 0; depth < pathCounts.size(); ++depth)
-    {
-        output << frame << ',' << desc.width << ',' << desc.height << ',' << depth << ','
-               << (depth == 0 ? pathCounts[depth] : 0) << ',' << (depth > 0 ? pathCounts[depth] : 0)
-               << ',' << shadowCounts[depth] << '\n';
-    }
+    output << "frame,width,height,depth,pathRays,pathHits,pathCandidates,pathAlpha,shadowRays,shadowBlocked,shadowCandidates,shadowAlpha\n";
+    output << frame << ',' << desc.width << ',' << desc.height << ',' << RayCountDepth();
+    for (const uint64_t count : totals)
+        output << ',' << count;
+    output << '\n';
     output.close();
     if (!output)
         throw std::runtime_error("Could not write ray-count CSV");
@@ -934,6 +943,9 @@ void Pathtracer::Render(nvrhi::IFramebuffer* framebuffer)
     m_commandList->writeBuffer(m_constantBuffer, &constants, sizeof(constants));
 
     GlobalConstants globalConstants = {};
+#if RTXGI_RAY_COUNT_CAPTURE
+    globalConstants.rayCountDepth = RayCountDepth();
+#endif
     globalConstants.enableJitter = m_ui.enableJitter;
     globalConstants.enableBackFaceCull = m_ui.enableBackFaceCull;
     globalConstants.bouncesMax = m_ui.bouncesMax;
@@ -1296,7 +1308,8 @@ void Pathtracer::Render(nvrhi::IFramebuffer* framebuffer)
     const nvrhi::TextureDesc countDesc = m_renderTargets->outPathTracer->getDesc();
     if (!rayCountsCaptured && pathSize > 1 && frameIndex >= 90)
     {
-        if (!runReferencePathTracer || enableDlss || m_ui.denoiserType != DenoiserType::None ||
+        if (RayCountDepth() < 0 || !SHADOW_RAY_USE_RAY_QUERY || m_ui.enableTransmission ||
+            !runReferencePathTracer || enableDlss || m_ui.denoiserType != DenoiserType::None ||
             m_ui.ptDebugOutput != PTDebugOutputType::None || m_ui.samplesPerPixel != 1 ||
             m_ui.bouncesMax != 8 || countDesc.format != nvrhi::Format::RGBA32_FLOAT)
             throw std::runtime_error("Ray-count capture requires the 1 spp, 8-bounce unfiltered reference path");
