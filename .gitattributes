@@ -5,3 +5,4 @@ Samples/** linguist-detectable=true
 *.hlsl  linguist-language=HLSL
 *.hlsli linguist-language=HLSL
 *.h     linguist-language=C++
+.githooks/pre-push text eol=lf
