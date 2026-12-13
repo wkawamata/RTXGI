@@ -10,6 +10,8 @@
 
 #include <donut/app/ApplicationBase.h>
 #include <donut/engine/SceneGraph.h>
+#include <donut/core/json.h>
+#include <donut/core/log.h>
 
 #include <algorithm>
 
@@ -29,8 +31,30 @@ bool SampleScene::Load(
 {
     m_scene = std::make_unique<Scene>(device, shaderFactory, fs, textureCache, descriptorTable, nullptr);
 
+    m_sceneSkyIntensity.reset();
+    m_sceneSunIrradiance = 20.f;
     if (m_scene->Load(sceneFileName))
+    {
+        if (sceneFileName.extension() == ".json")
+        {
+            Json::Value document;
+            if (donut::json::LoadFromFile(*fs, sceneFileName, document))
+            {
+                const Json::Value& lighting = document["pathtracerLighting"];
+                if (lighting.isObject())
+                {
+                    if (lighting["skyIntensity"].isNumeric())
+                        m_sceneSkyIntensity = std::max(0.f, lighting["skyIntensity"].asFloat());
+                    if (lighting["sunIrradiance"].isNumeric())
+                        m_sceneSunIrradiance = std::max(0.f, lighting["sunIrradiance"].asFloat());
+                    donut::log::info("Scene lighting for %s: sun %.3f, sky %.3f",
+                        sceneFileName.filename().string().c_str(), m_sceneSunIrradiance,
+                        m_sceneSkyIntensity.value_or(-1.f));
+                }
+            }
+        }
         return true;
+    }
 
     m_scene = nullptr;
 
@@ -89,12 +113,22 @@ void SampleScene::OnLoaded(uint32_t frameIndex, UIData& ui, FirstPersonCamera& c
     }
 
     m_sunLight->angularSize = 0.8f;
-    m_sunLight->irradiance = 20.f;
+    m_sunLight->irradiance = m_sceneSunIrradiance;
+    if (m_sceneSkyIntensity)
+    {
+        m_previousSkyIntensity = ui.skyIntensity;
+        ui.skyIntensity = *m_sceneSkyIntensity;
+    }
     m_sunLight->SetDirection(dm::double3(-0.049f, -0.87f, 0.48f));
 }
 
 void SampleScene::OnUnloading(UIData& ui)
 {
+    if (m_previousSkyIntensity)
+    {
+        ui.skyIntensity = *m_previousSkyIntensity;
+        m_previousSkyIntensity.reset();
+    }
     m_sunLight = nullptr;
     m_headLight = nullptr;
     ui.selectedMaterial = nullptr;

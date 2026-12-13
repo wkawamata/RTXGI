@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include <donut/app/Camera.h>
 #include <donut/core/vfs/VFS.h>
 #include <donut/engine/DescriptorTableManager.h>
@@ -68,4 +70,7 @@ private:
     std::shared_ptr<donut::engine::DirectionalLight> m_sunLight;
     std::shared_ptr<donut::engine::PointLight> m_headLight;
     int m_cameraIndex = -1;
+    std::optional<float> m_sceneSkyIntensity;
+    std::optional<float> m_previousSkyIntensity;
+    float m_sceneSunIrradiance = 20.f;
 };

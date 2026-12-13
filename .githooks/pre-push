@@ -1,0 +1,13 @@
+#!/bin/sh
+allowed=https://github.com/wkawamata/RTXGI.git
+if [ "$2" != "$allowed" ]; then
+    echo "RTXGI push denied: only the comparison fork is writable." >&2
+    exit 1
+fi
+while read -r local_ref local_sha remote_ref remote_sha; do
+    if [ "$local_ref" != refs/heads/RtPbrSurvey_comparison ] ||
+       [ "$remote_ref" != refs/heads/RtPbrSurvey_comparison ]; then
+        echo "RTXGI push denied: only RtPbrSurvey_comparison is writable." >&2
+        exit 1
+    fi
+done

@@ -247,6 +247,8 @@ bool Pathtracer::Initialize(int argc, const char* const* argv)
     m_rootFileSystem->mount("/shaders/app", appShaderPath);
     m_rootFileSystem->mount("/native", m_nativeFileSystem);
 
+    const auto comparisonScenePath = mediaPath.parent_path() / "ComparisonScenes";
+
     // Override default scene
     const std::string mediaExt = ".scene.json";
     if (sceneName)
@@ -255,6 +257,9 @@ bool Pathtracer::Initialize(int argc, const char* const* argv)
 
         if (!strstr(sceneName, mediaExt.c_str()))
             sceneFileName += ".scene.json";
+        const auto comparisonScene = comparisonScenePath / sceneFileName.filename();
+        if (!std::filesystem::is_regular_file(sceneFileName) && std::filesystem::is_regular_file(comparisonScene))
+            sceneFileName = comparisonScene;
     }
 
 #if ENABLE_NRD
@@ -273,6 +278,8 @@ bool Pathtracer::Initialize(int argc, const char* const* argv)
 
     // Obtain the scene
     m_pathtracerScene->DiscoverScenes(mediaPath);
+    if (std::filesystem::is_directory(comparisonScenePath))
+        m_pathtracerScene->DiscoverScenes(comparisonScenePath);
 
 #if ENABLE_NRC
     m_nrc = CreateNrcIntegration(m_api);
