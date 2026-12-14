@@ -305,7 +305,7 @@ void UI::buildUI(void)
         ImGui::Indent(12.0f);
         updateAccum |= ImGui::Checkbox("Enable Sky", &m_ui.enableSky);
         updateAccum |= ImGui::ColorEdit4("Sky Color", m_ui.skyColor, ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_Float);
-        updateAccum |= ImGui::SliderFloat("Sky Intensity", &m_ui.skyIntensity, 0.f, 10.f);
+        updateAccum |= ImGui::SliderFloat("Sky Intensity", &m_ui.skyIntensity, 0.f, 10.f, "%.6f", ImGuiSliderFlags_Logarithmic);
         updateAccum |= ImGui::Checkbox("Enable Emissives", &m_ui.enableEmissives);
         updateAccum |= ImGui::Checkbox("Enable Direct Lighting", &m_ui.enableLighting);
 
