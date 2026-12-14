@@ -19,6 +19,14 @@ These techniques may be combined with a regular path tracing pipeline for the pr
 RTXGI SDK provides an example integration (DX12 and Vulkan) of two state-of-the-art radiance caching techniques for path tracing - a (currently experimental) AI-based approach known as Neural Radiance Cache (NRC), and Spatially Hashed Radiance Cache (SHaRC). The former requires Tensor Cores while the latter has certain limitations but is currently supported on a wider range of hardware without any vendor-specific requirements. RTXGI SDK also hosts documentation and distribution corresponding to both of these techniques, see [Project Structure][ProjectStructure] section for further details.
 
 
+## Bistro Night
+
+The RtPbrSurvey comparison branch adds a night variant of the Bistro scene. In the RTXGI Pathtracer sample, choose **BistroNight** from the **Scene** menu or launch with `Pathtracer.exe -scene BistroNight`.
+
+![Bistro Night rendered in the RTXGI Pathtracer](Docs/Figures/bistro-night.jpg)
+
+[Comparison setup and branch details](Docs/RtPbrSurvey-comparison.md)
+
 ## Project structure
 |Directory                |Details                                      |
 |-------------------------|---------------------------------------------|
