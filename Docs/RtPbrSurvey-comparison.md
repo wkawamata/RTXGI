@@ -5,7 +5,7 @@ This software contains source code provided by NVIDIA Corporation.
 Build the Pathtracer sample and choose **BistroNight** from the **Scene** menu.
 The same scene is available with `Pathtracer.exe -scene BistroNight`. It reuses
 NVIDIA Bistro geometry, textures, emissive materials and the daytime camera.
-Its sky intensity is 0.04 and direct sunlight is disabled. The directly visible sky uses a 0.025 radiance multiplier. This is an RTXGI
+Its sky intensity is 0.04 and direct sunlight is disabled. The directly visible sky uses a 0.00625 radiance multiplier. This is an RTXGI
 night preset for comparison. The illumination and exposure units are native to RTXGI.
 
 The comparison branch also contains the Bistro ray-count experiments.
