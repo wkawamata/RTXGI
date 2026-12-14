@@ -33,6 +33,7 @@ bool SampleScene::Load(
 
     m_sceneSkyIntensity.reset();
     m_sceneSunIrradiance = 20.f;
+    m_skyBackgroundMultiplier = 1.f;
     if (m_scene->Load(sceneFileName))
     {
         if (sceneFileName.extension() == ".json")
@@ -45,6 +46,8 @@ bool SampleScene::Load(
                 {
                     if (lighting["skyIntensity"].isNumeric())
                         m_sceneSkyIntensity = std::max(0.f, lighting["skyIntensity"].asFloat());
+                    if (lighting["skyBackgroundMultiplier"].isNumeric())
+                        m_skyBackgroundMultiplier = std::max(0.f, lighting["skyBackgroundMultiplier"].asFloat());
                     if (lighting["sunIrradiance"].isNumeric())
                         m_sceneSunIrradiance = std::max(0.f, lighting["sunIrradiance"].asFloat());
                     donut::log::info("Scene lighting for %s: sun %.3f, sky %.3f",

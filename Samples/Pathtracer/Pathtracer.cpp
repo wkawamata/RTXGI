@@ -776,7 +776,8 @@ void Pathtracer::Render(nvrhi::IFramebuffer* framebuffer)
     m_accelStructBuilder->UpdateTLAS(m_commandList, *m_pathtracerScene->GetScene(), m_ui.enableTransmission);
 
     LightingConstants constants = {};
-    constants.skyColor = float4(m_ui.skyColor * (m_ui.enableSky ? m_ui.skyIntensity : 0.0f), 1.0f);
+    constants.skyColor = float4(m_ui.skyColor * (m_ui.enableSky ? m_ui.skyIntensity : 0.0f),
+                                m_pathtracerScene->SkyBackgroundMultiplier());
 
     // View constants
     m_view.FillPlanarViewConstants(constants.view);

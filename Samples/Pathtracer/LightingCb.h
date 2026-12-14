@@ -30,7 +30,7 @@
 
 struct LightingConstants
 {
-    float4 skyColor;
+    float4 skyColor; // RGB illumination, W primary-ray background multiplier.
 
     int lightCount;
     int sharcAccumulationFrameNum;

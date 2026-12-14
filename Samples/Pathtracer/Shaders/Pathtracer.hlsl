@@ -629,7 +629,7 @@ void PathTraceRays()
 
                 NrcUpdateOnMiss(nrcPathState);
 
-                sampleRadiance += skyValue * throughput;
+                sampleRadiance += skyValue * throughput * (bounce == 0 ? g_Lighting.skyColor.w : 1.0f);
 
                 if (enableNrd && bounce == 0)
                     u_Output[launchIndex] = float4(sampleRadiance, 1.0f);

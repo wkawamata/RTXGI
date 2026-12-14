@@ -62,6 +62,7 @@ public:
     std::shared_ptr<donut::engine::DirectionalLight> GetSunLight() const;
 
     void SetCameraIndex(int index);
+    float SkyBackgroundMultiplier() const { return m_skyBackgroundMultiplier; }
 
 private:
     std::shared_ptr<donut::engine::Scene> m_scene;
@@ -73,4 +74,5 @@ private:
     std::optional<float> m_sceneSkyIntensity;
     std::optional<float> m_previousSkyIntensity;
     float m_sceneSunIrradiance = 20.f;
+    float m_skyBackgroundMultiplier = 1.f;
 };

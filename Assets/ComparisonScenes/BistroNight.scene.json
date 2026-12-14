@@ -56,6 +56,7 @@
   ],
   "pathtracerLighting": {
     "sunIrradiance": 0.0,
-    "skyIntensity": 0.04
+    "skyIntensity": 0.04,
+    "skyBackgroundMultiplier": 0.025
   }
 }
